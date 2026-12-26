@@ -1,14 +1,26 @@
-"""Stock price range alert for Vercel, with phone notifications through ntfy."""
+"""Stock price range alerts for many users, with phone notifications through ntfy.
+
+Vercel environment variables:
+  APP_PASSWORD          used only by the scheduler that calls /?check=1
+  GOOGLE_VERIFICATION   optional, the code from Google Search Console
+  plus the two that Upstash Redis adds by itself
+"""
 import base64
+import hashlib
 import hmac
 import html
 import json
 import os
 import re
+import secrets
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
+
+MAX_USERS = 200          # keeps one check run short and within free limits
+SESSION_SECONDS = 30 * 24 * 3600
 
 
 def redis(*command):
@@ -23,16 +35,17 @@ def redis(*command):
 
 
 def get_price(symbol):
-    """Latest price from Yahoo Finance (free, unofficial, may be delayed)."""
-    if symbol == "XAUUSD":  # spot gold in USD per troy ounce, from xaus.com
-        req = urllib.request.Request("https://xaus.com/api/v1/spot", headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return float(json.load(r)["spot_usd_oz"])
-    url = "https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol)
+    """XAUUSD from xaus.com, everything else from Yahoo Finance (unofficial)."""
+    if symbol == "XAUUSD":
+        url = "https://xaus.com/api/v1/spot"
+    else:
+        url = "https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        meta = json.load(r)["chart"]["result"][0]["meta"]
-    return float(meta["regularMarketPrice"])
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = json.load(r)
+    if symbol == "XAUUSD":
+        return float(data["spot_usd_oz"])
+    return float(data["chart"]["result"][0]["meta"]["regularMarketPrice"])
 
 
 def notify(topic, message):
@@ -41,110 +54,247 @@ def notify(topic, message):
         data=message.encode(),
         headers={"Title": "Stock alert", "Priority": "high", "Tags": "chart_with_upwards_trend"},
     )
-    urllib.request.urlopen(req, timeout=15).close()
+    urllib.request.urlopen(req, timeout=10).close()
 
 
-def check():
+def check_one(user, raw, price, last_sent):
     """Notify once when the price enters the range; re-arm when it leaves."""
-    raw = redis("GET", "alert")
-    if not raw:
-        return "No alert set yet."
     a = json.loads(raw)
-    price = get_price(a["symbol"])
-    inside = a["low"] <= price <= a["high"]
-    if not inside:
-        redis("DEL", "sent")
-    elif redis("GET", "sent") != raw:  # not yet notified for this alert
+    if not a["low"] <= price <= a["high"]:
+        if last_sent:
+            redis("HDEL", "sent", user)
+    elif last_sent != raw:
         notify(a["topic"], f"{a['symbol']} is {price:.2f}, inside your range {a['low']} - {a['high']}")
-        redis("SET", "sent", raw)
-    now = time.strftime("%H:%M UTC", time.gmtime())
-    return f"{a['symbol']}: {price:.2f} ({'IN range' if inside else 'outside range'}), checked {now}"
+        redis("HSET", "sent", user, raw)
+
+
+def pairs(flat):
+    return dict(zip(flat[::2], flat[1::2]))
+
+
+def safe_price(symbol):
+    try:
+        return get_price(symbol)
+    except Exception:
+        return None
+
+
+def check_all():
+    """Check every user's alert, fetching each symbol only once."""
+    alerts = pairs(redis("HGETALL", "alerts"))
+    sent = pairs(redis("HGETALL", "sent"))
+    symbols = list({json.loads(raw)["symbol"] for raw in alerts.values()})
+    with ThreadPoolExecutor(8) as pool:
+        prices = dict(zip(symbols, pool.map(safe_price, symbols)))
+    failed = 0
+    for user, raw in alerts.items():
+        price = prices[json.loads(raw)["symbol"]]
+        try:
+            if price is None:
+                raise ValueError("no price")
+            check_one(user, raw, price, sent.get(user))
+        except Exception:  # one bad alert must not stop the others
+            failed += 1
+    return f"checked {len(alerts)}, failed {failed}"
+
+
+def hash_password(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 600_000).hex()
+
+
+def too_many(key, limit, seconds):
+    count = redis("INCR", key)
+    if count == 1:
+        redis("EXPIRE", key, seconds)
+    return count > limit
 
 
 PAGE = """<!doctype html>
+<html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Stock Alert</title>
+<title>Stock Price Alert - free phone notifications for your price range</title>
+<meta name="description" content="Set a price range for a stock or gold and get a notification on your phone when the price enters it.">
+{verification}
 <style>
  body{{font:16px system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0}}
- form{{background:#1e293b;padding:28px;border-radius:14px;width:min(340px,86vw)}}
- label{{display:block;margin-top:14px;font-size:14px;color:#94a3b8}}
+ main{{width:min(360px,90vw);padding:24px 0}}
+ form{{background:#1e293b;padding:22px;border-radius:14px;margin-top:14px}}
+ label{{display:block;margin-bottom:12px;font-size:14px;color:#94a3b8}}
  input,button{{width:100%;box-sizing:border-box;padding:11px;margin-top:5px;border-radius:8px;border:1px solid #334155;font:inherit}}
- input{{background:#0f172a;color:inherit}}
- button{{margin-top:22px;background:#22c55e;color:#052e16;border:0;font-weight:700;cursor:pointer}}
- p{{font-size:14px;margin:16px 0 0}}
-</style>
+ input{{background:#0f172a;color:#e2e8f0}}
+ button{{background:#22c55e;color:#052e16;border:0;font-weight:700;cursor:pointer}}
+ .plain{{background:#334155;color:#e2e8f0}}
+ small,p{{font-size:14px;color:#94a3b8}}
+ .msg{{color:#facc15}}
+</style></head><body><main>
+<h1>Stock price alert</h1>
+<p>Get a notification on your phone when a price enters your range.</p>
+<p class="msg">{message}</p>
+{content}
+<small>Prices can be delayed or wrong. Alerts are not guaranteed. Not financial advice.</small>
+</main></body></html>"""
+
+LOGIN = """<form method="post"><h2>Log in</h2>
+<input type="hidden" name="action" value="login">
+<label>Username<input name="username" autocomplete="username" required></label>
+<label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+<button>Log in</button></form>
+<form method="post"><h2>Create account</h2>
+<input type="hidden" name="action" value="signup">
+<label>Username (letters, numbers, _)<input name="username" minlength="3" maxlength="20" required></label>
+<label>Password (8 or more characters)<input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+<button>Create account</button></form>"""
+
+DASHBOARD = """<p>Logged in as <b>{user}</b></p>
+<form method="post"><input type="hidden" name="action" value="save">
+<label>Symbol (TCS.NS, AAPL, XAUUSD)<input name="symbol" value="{symbol}" required></label>
+<label>Lowest price<input name="low" type="number" step="any" min="0" value="{low}" required></label>
+<label>Highest price<input name="high" type="number" step="any" min="0" value="{high}" required></label>
+<label>Your ntfy topic<input name="topic" value="{topic}" required></label>
+<small>Install the ntfy app and subscribe to this exact topic.</small>
+<button>Set alert</button></form>
 <form method="post">
- <h2 style="margin:0">Stock price alert</h2>
- <label>Stock symbol (e.g. RELIANCE.NS, TCS.NS, AAPL)<input name="symbol" value="{symbol}" required></label>
- <label>Lowest price<input name="low" type="number" step="any" min="0" value="{low}" required></label>
- <label>Highest price<input name="high" type="number" step="any" min="0" value="{high}" required></label>
- <label>ntfy topic (same as in the phone app)<input name="topic" value="{topic}" required></label>
- <button>Set alert</button>
- <p>{status}</p>
+<button class="plain" name="action" value="remove">Remove alert</button>
+<button class="plain" name="action" value="logout">Log out</button>
+<button class="plain" name="action" value="delete" onclick="return confirm('Delete your account?')">Delete account</button>
 </form>"""
 
 
 class handler(BaseHTTPRequestHandler):
-    def allowed(self):
-        """Ask for a password (any username). Locked if APP_PASSWORD is not set."""
-        password = os.environ.get("APP_PASSWORD", "")
-        try:
-            sent = base64.b64decode(self.headers.get("Authorization", "")[6:]).decode()
-        except ValueError:
-            sent = ""
-        if password and hmac.compare_digest(sent.partition(":")[2].encode(), password.encode()):
-            return True
-        self.reply(401, "Password required", {"WWW-Authenticate": 'Basic realm="Stock Alert"'})
-        return False
-
-    def reply(self, code, body, headers=None):
+    def reply(self, code, body="", headers=None):
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body.encode())
 
-    def show(self, message=None):
+    def token(self):
+        found = re.search(r"(?:^|;\s*)session=([A-Za-z0-9_-]+)", self.headers.get("Cookie", ""))
+        return found.group(1) if found else None
+
+    def user(self):
+        token = self.token()
+        return redis("GET", "session:" + token) if token else None
+
+    def show(self, user, message=""):
+        if user:
+            a = json.loads(redis("HGET", "alerts", user) or "{}")
+            values = {k: html.escape(str(a.get(k, ""))) for k in ("symbol", "low", "high", "topic")}
+            values["topic"] = values["topic"] or f"alert-{secrets.token_hex(6)}"
+            content = DASHBOARD.format(user=html.escape(user), **values)
+            if a and not message:
+                price = safe_price(a["symbol"])
+                message = (f"{a['symbol']} now: {price:.2f}" if price is not None
+                           else f"Could not get a price for {a['symbol']}. Check the symbol.")
+        else:
+            content = LOGIN
+        code = os.environ.get("GOOGLE_VERIFICATION", "")
+        meta = f'<meta name="google-site-verification" content="{html.escape(code)}">' if code else ""
+        self.reply(200, PAGE.format(verification=meta, message=html.escape(message), content=content))
+
+    def scheduler_allowed(self):
+        password = os.environ.get("APP_PASSWORD", "")
         try:
-            a = json.loads(redis("GET", "alert") or "{}")
-            message = message or check()
-        except Exception as e:
-            a, message = locals().get("a", {}), message or f"Could not check: {e}"
-        values = {k: html.escape(str(a.get(k, ""))) for k in ("symbol", "low", "high", "topic")}
-        self.reply(200, PAGE.format(status=html.escape(message), **values))
+            sent = base64.b64decode(self.headers.get("Authorization", "")[6:]).decode()
+        except ValueError:
+            sent = ""
+        return bool(password) and hmac.compare_digest(
+            sent.partition(":")[2].encode(), password.encode())
 
     def do_GET(self):
-        if not self.allowed():
-            return
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        if "check" not in query:
-            return self.show()
-        try:  # called every minute by the scheduler
-            check()
-            self.reply(200, "ok")
+        try:
+            if "check" in query:  # called every minute by the scheduler
+                if not self.scheduler_allowed():
+                    return self.reply(401, "Password required",
+                                      {"WWW-Authenticate": 'Basic realm="Scheduler"'})
+                return self.reply(200, check_all())
+            self.show(self.user())
         except Exception as e:
-            self.reply(500, html.escape(f"Could not check: {e}"))
+            print("GET failed:", repr(e))
+            self.reply(500, "Something went wrong. Please try again.")
 
     def do_POST(self):
-        if not self.allowed():
-            return
-        # Refuse forms sent from other websites.
-        origin = self.headers.get("Origin")
-        if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
-            return self.reply(403, "Forbidden")
-        raw = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
-        f = {k: v[0].strip() for k, v in urllib.parse.parse_qs(raw).items()}
+        try:
+            origin = self.headers.get("Origin")
+            if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
+                return self.reply(403, "Forbidden")
+            length = int(self.headers.get("Content-Length", 0))
+            if length > 2000:
+                return self.reply(413, "Too large")
+            raw = self.rfile.read(length).decode()
+            f = {k: v[0].strip() for k, v in urllib.parse.parse_qs(raw).items()}
+            action = f.get("action")
+            if action in ("login", "signup"):
+                return self.sign_in(action, f.get("username", "").lower(), f.get("password", ""))
+            user = self.user()
+            if not user:
+                return self.show(None, "Please log in first.")
+            if action == "save":
+                return self.save_alert(user, f)
+            if action in ("remove", "delete"):
+                redis("HDEL", "alerts", user)
+                redis("HDEL", "sent", user)
+            if action == "delete":
+                redis("DEL", "user:" + user)
+                redis("SREM", "users", user)
+            if action in ("logout", "delete"):
+                redis("DEL", "session:" + self.token())
+            self.reply(303, headers={"Location": "/"})
+        except Exception as e:
+            print("POST failed:", repr(e))
+            self.reply(500, "Something went wrong. Please try again.")
+
+    def sign_in(self, action, user, password):
+        ip = self.headers.get("x-forwarded-for", "local").split(",")[0].strip()
+        if too_many(f"rate:{action}:{ip}", 10 if action == "login" else 5, 900):
+            return self.show(None, "Too many attempts. Try again in 15 minutes.")
+        if not re.fullmatch(r"[a-z0-9_]{3,20}", user) or not 8 <= len(password) <= 100:
+            return self.show(None, "Use a 3-20 character username and a password of 8 or more.")
+        saved = redis("GET", "user:" + user)
+        if action == "signup":
+            if redis("SCARD", "users") >= MAX_USERS:
+                return self.show(None, "Sign-ups are closed because the site is full.")
+            salt = secrets.token_hex(16)
+            if saved or not redis("SET", "user:" + user, salt + ":" + hash_password(password, salt), "NX"):
+                return self.show(None, "That username is taken.")
+            redis("SADD", "users", user)
+            # Clear anything left behind by an earlier account with this name.
+            redis("HDEL", "alerts", user)
+        else:
+            salt, _, digest = (saved or "00:").partition(":")
+            if not hmac.compare_digest(hash_password(password, salt), digest):
+                return self.show(None, "Wrong username or password.")
+        token = secrets.token_urlsafe(32)
+        redis("SET", "session:" + token, user, "EX", SESSION_SECONDS)
+        cookie = f"session={token}; Path=/; Max-Age={SESSION_SECONDS}; HttpOnly; Secure; SameSite=Lax"
+        self.reply(303, headers={"Location": "/", "Set-Cookie": cookie})
+
+    def save_alert(self, user, f):
         try:
             a = {"symbol": f["symbol"].upper(), "low": float(f["low"]),
                  "high": float(f["high"]), "topic": f["topic"]}
-            if a["low"] > a["high"]:
-                raise ValueError("lowest price is above highest price")
+            if not re.fullmatch(r"[A-Z0-9.^=&-]{1,20}", a["symbol"]):
+                raise ValueError("that symbol is not valid")
+            if not 0 <= a["low"] <= a["high"] < 1e12:
+                raise ValueError("check the lowest and highest price")
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", a["topic"]):
                 raise ValueError("topic can use only letters, numbers, - and _")
-            redis("SET", "alert", json.dumps(a))
-            redis("DEL", "sent")
-        except Exception as e:
-            return self.show(f"Not saved: {e}")
-        self.reply(303, "", {"Location": "/"})
+        except (KeyError, ValueError) as e:
+            return self.show(user, f"Not saved: {e}")
+        price = safe_price(a["symbol"])
+        if price is None:
+            return self.show(user, "Not saved: could not get a price for that symbol.")
+        raw = json.dumps(a)
+        redis("HSET", "alerts", user, raw)
+        redis("HDEL", "sent", user)
+        try:
+            check_one(user, raw, price, None)
+        except Exception:
+            return self.show(user, "Saved, but the notification failed. It will be retried.")
+        inside = a["low"] <= price <= a["high"]
+        self.show(user, f"Saved. {a['symbol']} is {price:.2f}, " +
+                  ("in your range. Notification sent." if inside else "outside your range."))
