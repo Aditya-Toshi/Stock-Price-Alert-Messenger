@@ -246,7 +246,7 @@ class handler(BaseHTTPRequestHandler):
             self.reply(303, headers={"Location": "/"})
         except Exception as e:
             print("POST failed:", repr(e))
-            self.reply(500, "Something went wrong. Please try again.")
+            self.reply(500, html.escape(f"Error: {type(e).__name__}: {e}"))
 
     def sign_in(self, action, user, password):
         ip = self.headers.get("x-forwarded-for", "local").split(",")[0].strip()
