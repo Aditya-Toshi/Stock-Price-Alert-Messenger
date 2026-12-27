@@ -22,6 +22,98 @@ from http.server import BaseHTTPRequestHandler
 MAX_USERS = 200          # keeps one check run short and within free limits
 SESSION_SECONDS = 30 * 24 * 3600
 
+# Countries with several time zones are listed by city.
+COUNTRIES = {
+    "India": "Asia/Kolkata", "Pakistan": "Asia/Karachi", "Bangladesh": "Asia/Dhaka",
+    "Nepal": "Asia/Kathmandu", "Sri Lanka": "Asia/Colombo",
+    "United Arab Emirates": "Asia/Dubai", "Saudi Arabia": "Asia/Riyadh",
+    "Singapore": "Asia/Singapore", "Malaysia": "Asia/Kuala_Lumpur",
+    "Indonesia (Jakarta)": "Asia/Jakarta", "Philippines": "Asia/Manila",
+    "Thailand": "Asia/Bangkok", "Vietnam": "Asia/Ho_Chi_Minh", "China": "Asia/Shanghai",
+    "Hong Kong": "Asia/Hong_Kong", "Japan": "Asia/Tokyo", "South Korea": "Asia/Seoul",
+    "Australia (Sydney)": "Australia/Sydney", "Australia (Perth)": "Australia/Perth",
+    "New Zealand": "Pacific/Auckland", "United Kingdom": "Europe/London",
+    "Ireland": "Europe/Dublin", "Germany": "Europe/Berlin", "France": "Europe/Paris",
+    "Netherlands": "Europe/Amsterdam", "Switzerland": "Europe/Zurich",
+    "Turkey": "Europe/Istanbul", "Russia (Moscow)": "Europe/Moscow",
+    "Egypt": "Africa/Cairo", "Nigeria": "Africa/Lagos", "Kenya": "Africa/Nairobi",
+    "South Africa": "Africa/Johannesburg", "USA (New York)": "America/New_York",
+    "USA (Chicago)": "America/Chicago", "USA (Denver)": "America/Denver",
+    "USA (Los Angeles)": "America/Los_Angeles", "Canada (Toronto)": "America/Toronto",
+    "Canada (Vancouver)": "America/Vancouver", "Mexico (Mexico City)": "America/Mexico_City",
+    "Brazil (Sao Paulo)": "America/Sao_Paulo",
+}
+
+
+def country_options(selected=""):
+    first = '<option value="">Choose your country</option>'
+    return first + "".join(
+        f'<option{" selected" if name == selected else ""}>{html.escape(name)}</option>'
+        for name in sorted(COUNTRIES))
+
+
+CLOCK = """<section data-zone="{zone}" id="clock">
+<h2>World clock</h2><table id="world"></table>
+<h2>Trading sessions</h2><small id="yours"></small><table id="sessions"></table>
+<small>Usual forex session hours. Holidays are not included.</small>
+</section>
+<script>
+(function () {
+  var mine = document.getElementById("clock").dataset.zone ||
+             Intl.DateTimeFormat().resolvedOptions().timeZone;
+  var cities = [["Your time", mine], ["Tokyo", "Asia/Tokyo"], ["London", "Europe/London"],
+                ["New York", "America/New_York"], ["Sydney", "Australia/Sydney"]];
+  var sessions = [["Asia (Tokyo)", "Asia/Tokyo", 9, 18], ["London", "Europe/London", 8, 17],
+                  ["New York", "America/New_York", 8, 17], ["Sydney", "Australia/Sydney", 7, 16]];
+  function format(date, zone, options) {
+    options.timeZone = zone;
+    return new Intl.DateTimeFormat("en-GB", options).format(date);
+  }
+  // Calendar date and time in a zone, written as if it were UTC.
+  function wall(date, zone) {
+    var p = {};
+    new Intl.DateTimeFormat("en-US", {timeZone: zone, hourCycle: "h23", year: "numeric",
+      month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric"})
+      .formatToParts(date).forEach(function (x) { p[x.type] = Number(x.value); });
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  }
+  // The real moment when clocks in a zone show the given wall time.
+  function moment(wanted, zone) {
+    var guess = wanted - (wall(new Date(wanted), zone) - wanted);
+    return new Date(wanted - (wall(new Date(guess), zone) - guess));
+  }
+  // The session running now, or else the next one (weekends skipped).
+  function next(now, s) {
+    var today = new Date(wall(now, s[1]));
+    for (var i = 0; i < 5; i++) {
+      var day = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + i);
+      var weekday = new Date(day).getUTCDay();
+      var start = moment(day + s[2] * 3600000, s[1]), end = moment(day + s[3] * 3600000, s[1]);
+      if (weekday !== 0 && weekday !== 6 && end > now) return [start, end];
+    }
+  }
+  function row(cells) {
+    return "<tr><td>" + cells.join("</td><td>") + "</td></tr>";
+  }
+  function draw() {
+    var now = new Date();
+    var time = {weekday: "short", hour: "2-digit", minute: "2-digit"};
+    document.getElementById("world").innerHTML = cities.map(function (c) {
+      return row([c[0], format(now, c[1], Object.assign({second: "2-digit"}, time))]);
+    }).join("");
+    document.getElementById("yours").textContent = "Times shown for " + mine.replace("_", " ");
+    document.getElementById("sessions").innerHTML = sessions.map(function (s) {
+      var n = next(now, s);
+      var status = n[0] <= now ? '<b style="color:#22c55e">OPEN</b>' : "closed";
+      return row([s[0], format(n[0], mine, Object.assign({}, time)) + " - " +
+                  format(n[1], mine, Object.assign({}, time)), status]);
+    }).join("");
+  }
+  draw();
+  setInterval(draw, 1000);
+})();
+</script>"""
+
 
 def redis(*command):
     """Run one command on Upstash Redis through its REST API."""
@@ -124,6 +216,10 @@ PAGE = """<!doctype html>
  input{{background:#0f172a;color:#e2e8f0}}
  button{{background:#22c55e;color:#052e16;border:0;font-weight:700;cursor:pointer}}
  .plain{{background:#334155;color:#e2e8f0}}
+ select{{width:100%;padding:11px;margin-top:5px;border-radius:8px;border:1px solid #334155;font:inherit;background:#0f172a;color:#e2e8f0}}
+ section{{background:#1e293b;padding:6px 22px 18px;border-radius:14px;margin:14px 0}}
+ table{{width:100%;border-collapse:collapse;font-size:13px}}
+ td{{padding:6px 4px 6px 0;border-bottom:1px solid #334155}}
  small,p{{font-size:14px;color:#94a3b8}}
  .msg{{color:#facc15}}
 </style></head><body><main>
@@ -131,6 +227,7 @@ PAGE = """<!doctype html>
 <p>Get a notification on your phone when a price enters your range.</p>
 <p class="msg">{message}</p>
 {content}
+{clock}
 <small>Prices can be delayed or wrong. Alerts are not guaranteed. Not financial advice.</small>
 </main></body></html>"""
 
@@ -143,6 +240,7 @@ LOGIN = """<form method="post"><h2>Log in</h2>
 <input type="hidden" name="action" value="signup">
 <label>Username (letters, numbers, _)<input name="username" minlength="3" maxlength="20" required></label>
 <label>Password (8 or more characters)<input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+<label>Country<select name="country" required>{countries}</select></label>
 <button>Create account</button></form>"""
 
 DASHBOARD = """<p>Logged in as <b>{user}</b></p>
@@ -153,6 +251,9 @@ DASHBOARD = """<p>Logged in as <b>{user}</b></p>
 <label>Your ntfy topic<input name="topic" value="{topic}" required></label>
 <small>Install the ntfy app and subscribe to this exact topic.</small>
 <button>Set alert</button></form>
+<form method="post"><input type="hidden" name="action" value="country">
+<label>Your country (for session times)<select name="country" required>{countries}</select></label>
+<button class="plain">Save country</button></form>
 <form method="post">
 <button class="plain" name="action" value="remove">Remove alert</button>
 <button class="plain" name="action" value="logout">Log out</button>
@@ -180,20 +281,24 @@ class handler(BaseHTTPRequestHandler):
         return redis("GET", "session:" + token) if token else None
 
     def show(self, user, message=""):
+        country = ""
         if user:
+            country = redis("HGET", "country", user) or ""
             a = json.loads(redis("HGET", "alerts", user) or "{}")
             values = {k: html.escape(str(a.get(k, ""))) for k in ("symbol", "low", "high", "topic")}
             values["topic"] = values["topic"] or f"alert-{secrets.token_hex(6)}"
-            content = DASHBOARD.format(user=html.escape(user), **values)
+            content = DASHBOARD.format(user=html.escape(user),
+                                       countries=country_options(country), **values)
             if a and not message:
                 price = safe_price(a["symbol"])
                 message = (f"{a['symbol']} now: {price:.2f}" if price is not None
                            else f"Could not get a price for {a['symbol']}. Check the symbol.")
         else:
-            content = LOGIN
+            content = LOGIN.replace("{countries}", country_options())
         code = os.environ.get("GOOGLE_VERIFICATION", "")
         meta = f'<meta name="google-site-verification" content="{html.escape(code)}">' if code else ""
-        self.reply(200, PAGE.format(verification=meta, message=html.escape(message), content=content))
+        self.reply(200, PAGE.format(verification=meta, message=html.escape(message), content=content,
+                                    clock=CLOCK.replace("{zone}", COUNTRIES.get(country, ""))))
 
     def scheduler_allowed(self):
         password = os.environ.get("APP_PASSWORD", "")
@@ -229,10 +334,13 @@ class handler(BaseHTTPRequestHandler):
             f = {k: v[0].strip() for k, v in urllib.parse.parse_qs(raw).items()}
             action = f.get("action")
             if action in ("login", "signup"):
-                return self.sign_in(action, f.get("username", "").lower(), f.get("password", ""))
+                return self.sign_in(action, f.get("username", "").lower(), f.get("password", ""),
+                                    f.get("country", ""))
             user = self.user()
             if not user:
                 return self.show(None, "Please log in first.")
+            if action == "country" and f.get("country") in COUNTRIES:
+                redis("HSET", "country", user, f["country"])
             if action == "save":
                 return self.save_alert(user, f)
             if action in ("remove", "delete"):
@@ -240,15 +348,16 @@ class handler(BaseHTTPRequestHandler):
                 redis("HDEL", "sent", user)
             if action == "delete":
                 redis("DEL", "user:" + user)
+                redis("HDEL", "country", user)
                 redis("SREM", "users", user)
             if action in ("logout", "delete"):
                 redis("DEL", "session:" + self.token())
             self.reply(303, headers={"Location": "/"})
         except Exception as e:
             print("POST failed:", repr(e))
-            self.reply(500, html.escape(f"Error: {type(e).__name__}: {e}"))
+            self.reply(500, "Something went wrong. Please try again.")
 
-    def sign_in(self, action, user, password):
+    def sign_in(self, action, user, password, country):
         ip = self.headers.get("x-forwarded-for", "local").split(",")[0].strip()
         if too_many(f"rate:{action}:{ip}", 10 if action == "login" else 5, 900):
             return self.show(None, "Too many attempts. Try again in 15 minutes.")
@@ -256,12 +365,15 @@ class handler(BaseHTTPRequestHandler):
             return self.show(None, "Use a 3-20 character username and a password of 8 or more.")
         saved = redis("GET", "user:" + user)
         if action == "signup":
+            if country not in COUNTRIES:
+                return self.show(None, "Please choose your country.")
             if redis("SCARD", "users") >= MAX_USERS:
                 return self.show(None, "Sign-ups are closed because the site is full.")
             salt = secrets.token_hex(16)
             if saved or not redis("SET", "user:" + user, salt + ":" + hash_password(password, salt), "NX"):
                 return self.show(None, "That username is taken.")
             redis("SADD", "users", user)
+            redis("HSET", "country", user, country)
             # Clear anything left behind by an earlier account with this name.
             redis("HDEL", "alerts", user)
         else:
