@@ -202,8 +202,7 @@ def too_many(key, limit, seconds):
         redis("EXPIRE", key, seconds)
     return count > limit
 
-("quant", "Quant Analysis"),
-MENU = (("home", "Home"), ("alert", "My alert"), ("clock", "World clock"), ("settings", "Settings"))
+MENU = (("home", "Home"), ("alert", "My alert"), ("clock", "World clock"), ("quant", "Quant Analysis"), ("settings", "Settings"))
 
 
 def sidebar(user, page):
