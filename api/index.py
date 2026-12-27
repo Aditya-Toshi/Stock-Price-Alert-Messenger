@@ -1,3 +1,4 @@
+
 """Stock price range alerts for many users, with phone notifications through ntfy.
 
 Vercel environment variables:
@@ -201,6 +202,32 @@ def too_many(key, limit, seconds):
     return count > limit
 
 
+MENU = (("home", "Home"), ("alert", "My alert"), ("clock", "World clock"), ("settings", "Settings"))
+
+
+def sidebar(user, page):
+    links = "".join(
+        f'<a href="/?page={key}"{" class=on" if key == page else ""}>{label}</a>'
+        for key, label in MENU)
+    return (f'<button id="menu" type="button" aria-label="Open or close menu">&#9776;</button>'
+            f'<nav id="side"><p>{html.escape(user)}</p>{links}'
+            '<form method="post" action="/"><button class="plain" name="action" value="logout">'
+            'Sign out</button></form></nav>' + SIDEBAR_SCRIPT)
+
+
+SIDEBAR_SCRIPT = """<script>
+(function () {
+  var wide = window.matchMedia("(min-width:800px)").matches, saved = null;
+  try { saved = localStorage.getItem("menu"); } catch (e) {}
+  // On a phone the menu starts closed; on a computer it remembers your choice.
+  if (wide && saved !== "closed") document.body.classList.add("open");
+  document.getElementById("menu").onclick = function () {
+    var open = document.body.classList.toggle("open");
+    try { if (wide) localStorage.setItem("menu", open ? "open" : "closed"); } catch (e) {}
+  };
+})();
+</script>"""
+
 PAGE = """<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -222,7 +249,16 @@ PAGE = """<!doctype html>
  td{{padding:6px 4px 6px 0;border-bottom:1px solid #334155}}
  small,p{{font-size:14px;color:#94a3b8}}
  .msg{{color:#facc15}}
-</style></head><body><main>
+ #side{{position:fixed;top:0;bottom:0;left:0;width:220px;box-sizing:border-box;padding:70px 14px 14px;background:#1e293b;transform:translateX(-100%);transition:transform .2s;z-index:1}}
+ #side a,#side button{{display:block;width:100%;box-sizing:border-box;margin:0 0 6px;padding:11px;border-radius:8px;color:#e2e8f0;text-decoration:none;text-align:left}}
+ #side a.on{{background:#334155}}
+ #side form{{padding:0;margin:18px 0 0;background:none}}
+ #menu{{position:fixed;top:14px;left:14px;width:44px;margin:0;z-index:2;background:#334155;color:#e2e8f0}}
+ body.open #side{{transform:none}}
+ @media (min-width:800px){{body.open{{padding-left:220px}}}}
+ @media (max-width:799px){{main{{padding-top:70px}}}}
+ a{{color:#22c55e}}
+</style></head><body>{sidebar}<main>
 <h1>Stock price alert</h1>
 <p>Get a notification on your phone when a price enters your range.</p>
 <p class="msg">{message}</p>
@@ -243,20 +279,24 @@ LOGIN = """<form method="post"><h2>Log in</h2>
 <label>Country<select name="country" required>{countries}</select></label>
 <button>Create account</button></form>"""
 
-DASHBOARD = """<p>Logged in as <b>{user}</b></p>
-<form method="post"><input type="hidden" name="action" value="save">
-<label>Symbol (TCS.NS, AAPL, XAUUSD)<input name="symbol" value="{symbol}" required></label>
+HOME = """<section><h2>Welcome, {user}</h2>
+<p>{summary}</p>
+<p><a href="/?page=alert">Set or change your alert</a></p>
+<p><a href="/?page=clock">See world clock and trading sessions</a></p></section>"""
+
+ALERT = """<form method="post"><input type="hidden" name="action" value="save">
+<label>Symbol (TCS.NS, AAPL, XAUUSD, BTC-USD)<input name="symbol" value="{symbol}" required></label>
 <label>Lowest price<input name="low" type="number" step="any" min="0" value="{low}" required></label>
 <label>Highest price<input name="high" type="number" step="any" min="0" value="{high}" required></label>
 <label>Your ntfy topic<input name="topic" value="{topic}" required></label>
 <small>Install the ntfy app and subscribe to this exact topic.</small>
 <button>Set alert</button></form>
-<form method="post"><input type="hidden" name="action" value="country">
+<form method="post"><button class="plain" name="action" value="remove">Remove alert</button></form>"""
+
+SETTINGS = """<form method="post"><input type="hidden" name="action" value="country">
 <label>Your country (for session times)<select name="country" required>{countries}</select></label>
 <button class="plain">Save country</button></form>
 <form method="post">
-<button class="plain" name="action" value="remove">Remove alert</button>
-<button class="plain" name="action" value="logout">Log out</button>
 <button class="plain" name="action" value="delete" onclick="return confirm('Delete your account?')">Delete account</button>
 </form>"""
 
@@ -280,25 +320,39 @@ class handler(BaseHTTPRequestHandler):
         token = self.token()
         return redis("GET", "session:" + token) if token else None
 
-    def show(self, user, message=""):
-        country = ""
+    def page_name(self):
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        page = query.get("page", ["home"])[0]
+        return page if page in dict(MENU) else "home"
+
+    def show(self, user, message="", page=None):
+        page = page or self.page_name()
+        content, clock, side = LOGIN.replace("{countries}", country_options()), "", ""
         if user:
-            country = redis("HGET", "country", user) or ""
+            side = sidebar(user, page)
             a = json.loads(redis("HGET", "alerts", user) or "{}")
-            values = {k: html.escape(str(a.get(k, ""))) for k in ("symbol", "low", "high", "topic")}
-            values["topic"] = values["topic"] or f"alert-{secrets.token_hex(6)}"
-            content = DASHBOARD.format(user=html.escape(user),
-                                       countries=country_options(country), **values)
-            if a and not message:
-                price = safe_price(a["symbol"])
-                message = (f"{a['symbol']} now: {price:.2f}" if price is not None
-                           else f"Could not get a price for {a['symbol']}. Check the symbol.")
-        else:
-            content = LOGIN.replace("{countries}", country_options())
+            if page == "clock":
+                country = redis("HGET", "country", user) or ""
+                content, clock = "", CLOCK.replace("{zone}", COUNTRIES.get(country, ""))
+            elif page == "settings":
+                country = redis("HGET", "country", user) or ""
+                content = SETTINGS.replace("{countries}", country_options(country))
+            elif page == "alert":
+                values = {k: html.escape(str(a.get(k, ""))) for k in ("symbol", "low", "high", "topic")}
+                values["topic"] = values["topic"] or f"alert-{secrets.token_hex(6)}"
+                content = ALERT.format(**values)
+                if a and not message:
+                    price = safe_price(a["symbol"])
+                    message = (f"{a['symbol']} now: {price:.2f}" if price is not None
+                               else f"Could not get a price for {a['symbol']}. Check the symbol.")
+            else:
+                summary = (f"Your alert: {a['symbol']} from {a['low']} to {a['high']}" if a
+                           else "You have not set an alert yet.")
+                content = HOME.format(user=html.escape(user), summary=html.escape(summary))
         code = os.environ.get("GOOGLE_VERIFICATION", "")
         meta = f'<meta name="google-site-verification" content="{html.escape(code)}">' if code else ""
-        self.reply(200, PAGE.format(verification=meta, message=html.escape(message), content=content,
-                                    clock=CLOCK.replace("{zone}", COUNTRIES.get(country, ""))))
+        self.reply(200, PAGE.format(verification=meta, message=html.escape(message),
+                                    sidebar=side, content=content, clock=clock))
 
     def scheduler_allowed(self):
         password = os.environ.get("APP_PASSWORD", "")
@@ -341,6 +395,7 @@ class handler(BaseHTTPRequestHandler):
                 return self.show(None, "Please log in first.")
             if action == "country" and f.get("country") in COUNTRIES:
                 redis("HSET", "country", user, f["country"])
+                return self.reply(303, headers={"Location": "/?page=settings"})
             if action == "save":
                 return self.save_alert(user, f)
             if action in ("remove", "delete"):
@@ -352,7 +407,7 @@ class handler(BaseHTTPRequestHandler):
                 redis("SREM", "users", user)
             if action in ("logout", "delete"):
                 redis("DEL", "session:" + self.token())
-            self.reply(303, headers={"Location": "/"})
+            self.reply(303, headers={"Location": "/?page=alert" if action == "remove" else "/"})
         except Exception as e:
             print("POST failed:", repr(e))
             self.reply(500, "Something went wrong. Please try again.")
@@ -396,17 +451,17 @@ class handler(BaseHTTPRequestHandler):
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", a["topic"]):
                 raise ValueError("topic can use only letters, numbers, - and _")
         except (KeyError, ValueError) as e:
-            return self.show(user, f"Not saved: {e}")
+            return self.show(user, f"Not saved: {e}", "alert")
         price = safe_price(a["symbol"])
         if price is None:
-            return self.show(user, "Not saved: could not get a price for that symbol.")
+            return self.show(user, "Not saved: could not get a price for that symbol.", "alert")
         raw = json.dumps(a)
         redis("HSET", "alerts", user, raw)
         redis("HDEL", "sent", user)
         try:
             check_one(user, raw, price, None)
         except Exception:
-            return self.show(user, "Saved, but the notification failed. It will be retried.")
+            return self.show(user, "Saved, but the notification failed. It will be retried.", "alert")
         inside = a["low"] <= price <= a["high"]
         self.show(user, f"Saved. {a['symbol']} is {price:.2f}, " +
-                  ("in your range. Notification sent." if inside else "outside your range."))
+                  ("in your range. Notification sent." if inside else "outside your range."), "alert")
