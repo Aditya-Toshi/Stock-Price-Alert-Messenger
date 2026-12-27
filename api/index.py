@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import html
 import json
+import math
 import os
 import re
 import secrets
@@ -201,7 +202,7 @@ def too_many(key, limit, seconds):
         redis("EXPIRE", key, seconds)
     return count > limit
 
-
+("quant", "Quant Analysis"),
 MENU = (("home", "Home"), ("alert", "My alert"), ("clock", "World clock"), ("settings", "Settings"))
 
 
@@ -308,7 +309,95 @@ SETTINGS = """<form method="post"><input type="hidden" name="action" value="coun
 <button class="plain" name="action" value="delete" onclick="return confirm('Delete your account?')">Delete account</button>
 </form>"""
 
+def daily_candles(symbol):
+    """Completed daily candles from Yahoo Finance as (date, open, high, low, close)."""
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol)
+           + "?range=6mo&interval=1d")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = json.load(r)["chart"]["result"][0]
+    meta, quote = data["meta"], data["indicators"]["quote"][0]
+    today = meta["currentTradingPeriod"]["regular"]
+    candles = []
+    for t, o, h, l, c in zip(data["timestamp"], quote["open"], quote["high"],
+                             quote["low"], quote["close"]):
+        unfinished = t >= today["start"] and time.time() < today["end"]
+        if unfinished or None in (o, h, l, c) or l <= 0:
+            continue
+        date = time.strftime("%d %b %Y", time.gmtime(t + meta["gmtoffset"]))
+        candles.append((date, o, h, l, c))
+    return candles
 
+
+def gk_levels(o, h, l, c, k=1.20):
+    """Garman-Klass daily volatility and the projected bottom and top."""
+    variance = 0.5 * math.log(h / l) ** 2 - (2 * math.log(2) - 1) * math.log(c / o) ** 2
+    sigma = math.sqrt(max(variance, 0))
+    return sigma, c * math.exp(-k * sigma), c * math.exp(k * sigma)
+
+
+def hit_rates(candles):
+    """How often the next day actually stayed inside the projected levels."""
+    closed_inside = whole_inside = 0
+    for day, after in zip(candles, candles[1:]):
+        _, bottom, top = gk_levels(*day[1:])
+        closed_inside += bottom <= after[4] <= top
+        whole_inside += bottom <= after[3] and after[2] <= top
+    days = len(candles) - 1
+    return days, 100 * closed_inside / days, 100 * whole_inside / days
+
+
+QUANT = """<form method="get"><input type="hidden" name="page" value="quant">
+<h2>Quant Analysis</h2>
+<label>Symbol (BTC-USD, TCS.NS, AAPL, GC=F)<input name="symbol" value="{symbol}" required></label>
+<button>Get levels</button></form>
+{result}
+<form method="get"><input type="hidden" name="page" value="quant">
+<h2>Enter values yourself</h2><small>For XAUUSD or your broker's candle.</small>
+<label>Open<input name="o" type="number" step="any" required></label>
+<label>High<input name="h" type="number" step="any" required></label>
+<label>Low<input name="l" type="number" step="any" required></label>
+<label>Close<input name="c" type="number" step="any" required></label>
+<button>Calculate</button></form>"""
+
+
+def level_table(title, candle):
+    o, h, l, c = candle
+    sigma, bottom, top = gk_levels(o, h, l, c)
+    rows = (("Projected top", top), ("Projected bottom", bottom),
+            ("Open", o), ("High", h), ("Low", l), ("Close", c))
+    cells = "".join(f"<tr><td>{name}</td><td><b>{value:.3f}</b></td></tr>" for name, value in rows)
+    return (f"<section><h2>{html.escape(title)}</h2><table>{cells}"
+            f"<tr><td>Daily GK volatility</td><td>{sigma * 100:.3f}%</td></tr></table>")
+
+
+def quant_page(path, default_symbol):
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
+    symbol = query.get("symbol", [default_symbol])[0].strip().upper()
+    try:
+        if "o" in query:
+            o, h, l, c = (float(query[name][0]) for name in "ohlc")
+            if not (0 < l <= min(o, c) and max(o, c) <= h):
+                raise ValueError("check the values: High must be highest and Low lowest")
+            result = level_table("Levels from your values", (o, h, l, c)) + "</section>"
+        elif symbol == "XAUUSD":
+            result = "<section><p>XAUUSD is not fetched automatically. Enter its values below.</p></section>"
+        elif not re.fullmatch(r"[A-Z0-9.^=&-]{1,20}", symbol):
+            raise ValueError("that symbol is not valid")
+        else:
+            candles = daily_candles(symbol)
+            date, *last = candles[-1]
+            days, closed, whole = hit_rates(candles)
+            result = (level_table(f"{symbol}: from the {date} candle", last)
+                      + f"<p>Levels are for the next session. In the past {days} days, the next close "
+                        f"stayed inside them {closed:.0f}% of the time, and the whole day's range "
+                        f"{whole:.0f}% of the time.</p></section>")
+    except ValueError as e:
+        result = f"<section><p>{html.escape(str(e))}</p></section>"
+    except Exception:
+        result = "<section><p>Could not get data for that symbol.</p></section>"
+    return QUANT.format(symbol=html.escape(symbol), result=result)
+  
 class handler(BaseHTTPRequestHandler):
     def reply(self, code, body="", headers=None):
         self.send_response(code)
@@ -342,6 +431,8 @@ class handler(BaseHTTPRequestHandler):
             if page == "clock":
                 country = redis("HGET", "country", user) or ""
                 content, clock = "", CLOCK.replace("{zone}", COUNTRIES.get(country, ""))
+            elif page == "quant":
+                content = quant_page(self.path, a.get("symbol", "BTC-USD"))
             elif page == "settings":
                 country = redis("HGET", "country", user) or ""
                 content = SETTINGS.replace("{countries}", country_options(country))
