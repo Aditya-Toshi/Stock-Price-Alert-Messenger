@@ -280,6 +280,14 @@ LOGIN = """<form method="post"><h2>Log in</h2>
 <button>Create account</button></form>"""
 
 HOME = """<section><h2>Welcome, {user}</h2>
+<svg viewBox="0 0 320 140" width="100%" role="img" aria-label="Price chart with an alert bell">
+<rect width="320" height="140" rx="10" fill="#0f172a"/>
+<rect y="42" width="320" height="34" fill="#22c55e" opacity="0.15"/>
+<polyline points="15,115 55,95 85,108 125,78 160,90 200,60 230,68 270,48" fill="none" stroke="#22c55e" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="270" cy="48" r="6" fill="#facc15"/>
+<path d="M270 12c-8 0-11 7-11 13v6l-4 5h30l-4-5v-6c0-6-3-13-11-13z" fill="#facc15"/>
+<circle cx="270" cy="39" r="3" fill="#facc15"/>
+</svg>
 <p>{summary}</p>
 <p><a href="/?page=alert">Set or change your alert</a></p>
 <p><a href="/?page=clock">See world clock and trading sessions</a></p></section>"""
