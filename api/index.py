@@ -292,6 +292,31 @@ LOGIN = """<form method="post"><h2>Log in</h2>
 # <p><a href="/?page=alert">Set or change your alert</a></p>
 # <p><a href="/?page=clock">See world clock and trading sessions</a></p></section>"""
 
+HOME = """<style>
+ main{{width:100%;padding:0}}
+ main>h1,main>h1+p,main>p.msg:empty{{display:none}}
+ main>small{{display:block;position:relative;padding:12px 24px;text-align:center}}
+ .hero{{position:relative;min-height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:70px 20px;box-sizing:border-box;overflow:hidden;background:radial-gradient(circle at top,#1e3a5f,#060b16 70%)}}
+ .hero .bg{{position:absolute;inset:0;width:100%;height:100%;opacity:.35}}
+ .hero div{{position:relative;max-width:640px}}
+ .hero h2{{font-size:clamp(32px,6vw,58px);line-height:1.1;margin:0 0 14px}}
+ .hero p{{font-size:17px;color:#cbd5e1}}
+ .hero a{{display:inline-block;margin:8px 6px;padding:13px 24px;border-radius:8px;font-weight:700;text-decoration:none;background:#22c55e;color:#052e16}}
+ .hero a+a{{background:#334155;color:#e2e8f0}}
+</style>
+<div class="hero">
+<svg class="bg" viewBox="0 0 1240 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<path d="M66 597V654M107 521V617M148 519V555M189 450V559M271 497V530M435 548V618M476 520V594M558 524V597M640 532V593M722 494V560M763 452V535M845 444V509M886 438V501M968 422V498M1050 353V467" stroke="#22c55e" stroke-width="2"/>
+<path d="M66 644V606M107 606V546M148 546V545M189 545V474M271 515V507M435 609V574M476 574V546M558 585V559M640 567V543M722 549V507M763 507V478M845 499V474M886 474V447M968 466V443M1050 448V375" stroke="#22c55e" stroke-width="18"/>
+<path d="M25 628V664M230 464V536M312 482V562M353 507V605M394 564V637M517 531V594M599 538V579M681 518V583M804 459V510M927 424V495M1009 421V474M1091 360V415M1132 352V436M1173 394V444M1214 394V448" stroke="#ef4444" stroke-width="2"/>
+<path d="M25 640V644M230 474V515M312 507V541M353 541V579M394 579V609M517 546V585M599 559V567M681 543V549M804 478V499M927 447V466M1009 443V448M1091 375V382M1132 382V404M1173 404V418M1214 418V425" stroke="#ef4444" stroke-width="18"/>
+</svg>
+<div><p>Welcome, {user}</p>
+<h2>Never miss your price level</h2>
+<p>{summary}</p>
+<a href="/?page=alert">Set alert</a><a href="/?page=quant">Quant Analysis</a></div>
+</div>"""
+
 ALERT = """<form method="post"><input type="hidden" name="action" value="save">
 <label>Symbol (TCS.NS, AAPL, XAUUSD, BTC-USD)<input name="symbol" value="{symbol}" required></label>
 <label>Lowest price<input name="low" type="number" step="any" min="0" value="{low}" required></label>
