@@ -402,7 +402,51 @@ def level_table(title, candle):
     return (f"<section><h2>{html.escape(title)}</h2><table>{cells}"
             f"<tr><td>Daily GK volatility</td><td>{sigma * 100:.3f}%</td></tr></table>")
 
+def hourly_closes(symbol):
+    """Closing prices of finished 1-hour candles from Yahoo Finance."""
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol)
+           + "?range=1mo&interval=1h")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = json.load(r)["chart"]["result"][0]
+    closes = data["indicators"]["quote"][0]["close"]
+    return [c for t, c in zip(data["timestamp"], closes)
+            if c is not None and t + 3600 <= time.time()]
 
+
+def z_box(label, closes, n):
+    """One box with the Z-score and the 1 and 2 sigma levels of the last n closes."""
+    title = f"<section><h2>{label} (N = {n})</h2>"
+    if len(closes) < n:
+        return title + "<p>Not enough price data.</p></section>"
+    window = closes[-n:]
+    current = window[-1]
+    mean = sum(window) / n
+    std_dev = math.sqrt(sum((x - mean) ** 2 for x in window) / (n - 1))
+    if std_dev == 0:
+        return title + "<p>The price did not move, so there is no Z-score.</p></section>"
+    rows = (("Last close", f"{current:.2f}"),
+            ("Current Z", f"{(current - mean) / std_dev:+.2f} σ"),
+            ("+2σ (High)", f"{mean + 2 * std_dev:.2f}"),
+            ("+1σ", f"{mean + std_dev:.2f}"),
+            ("Mean", f"{mean:.2f}"),
+            ("-1σ", f"{mean - std_dev:.2f}"),
+            ("-2σ (Low)", f"{mean - 2 * std_dev:.2f}"))
+    cells = "".join(f"<tr><td>{name}</td><td><b>{value}</b></td></tr>" for name, value in rows)
+    return title + f"<table>{cells}</table></section>"
+
+
+def zscore_boxes(symbol, candles):
+    daily = [candle[4] for candle in candles]
+    try:
+        hourly = hourly_closes(symbol)
+    except Exception:
+        hourly = []
+    week = 7 if symbol.endswith("-USD") else 5  # crypto trades every day
+    return (z_box("1-Day Intraday Z-Score", hourly, 24)
+            + z_box("1-Week Z-Score", daily, week)
+            + z_box("1-Month Z-Score", daily, 20))
+  
 def quant_page(path, default_symbol):
     query = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
     symbol = query.get("symbol", [default_symbol])[0].strip().upper()
@@ -424,6 +468,7 @@ def quant_page(path, default_symbol):
                       + f"<p>Levels are for the next session. In the past {days} days, the next close "
                         f"stayed inside them {closed:.0f}% of the time, and the whole day's range "
                         f"{whole:.0f}% of the time.</p></section>")
+            result += zscore_boxes(symbol, candles)
     except ValueError as e:
         result = f"<section><p>{html.escape(str(e))}</p></section>"
     except Exception:
