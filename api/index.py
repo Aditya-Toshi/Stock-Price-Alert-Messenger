@@ -322,7 +322,7 @@ LOGIN = """<form method="post"><h2>Log in</h2>
 HOME = """<style>
  main>h1,main>h1+p,main>p.msg,main>small{{display:none}}
  body::before{{content:"";position:fixed;inset:0;z-index:-1;background:#0a1b1e url(/home.jpg) right center/cover no-repeat}}
- @media (max-aspect-ratio:4/3){{body::before{{background-size:50% auto}}}}
+ @media (max-aspect-ratio:4/3){{body::before{{background-size:170% auto}}}}
 </style>"""
 
 ALERT = """<form method="post"><input type="hidden" name="action" value="save">
