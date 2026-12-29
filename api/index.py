@@ -338,7 +338,8 @@ HOME = """<style>
  main{{width:100%}}
  body::before{{content:"";position:fixed;inset:0;z-index:-1;background:#0a1b1e url(/fight.jpg) right center/cover no-repeat}}
  @media (max-aspect-ratio:4/3){{body::before{{background-position:right bottom;background-size:120% auto}}}}
- .boxes{{width:min(320px,86vw);margin-left:75vw}}
+ .boxes{{position:fixed;left:260px;top:50%;transform:translateY(-50%);width:320px;max-height:85vh;overflow:auto}}
+  @media (max-width:799px){{.boxes{{left:65vw;width:86vw}}}}
  .box{{background:rgba(30,41,59,.85);border-radius:12px;padding:16px 20px;margin-bottom:14px}}
  .box h3{{margin:0 0 6px;color:white}}
  .box p{{margin:0;color:#cbd5e1}}
