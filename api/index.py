@@ -492,7 +492,7 @@ def vpin_bias(opens, closes, volumes, window=10, lookback=20):
             net += alpha * (flow - net)
             total += alpha * (volumes[i] - total)
     vpin = min(max(imbalance / (total or 1e-8), 0), 1)
-    bias = vpin * ((net > 0) - (net < 0))
+    bias = min(max(net / (total or 1e-8), -1), 1)
     return vpin, bias
 
 
