@@ -326,12 +326,28 @@ LOGIN = """<form method="post"><h2>Log in</h2>
 #  <button, text color:White;>Mission Quant</button>
 # </style>"""
 
+# HOME = """<style>
+#  main>h1,main>h1+p,main>p.msg,main>small{{display:none}}
+#  body::before{{content:"";position:fixed;inset:0;z-index:-1;background:#0a1b1e url(/fight.jpg) right center/cover no-repeat}}
+#  @media (max-aspect-ratio:4/3){{body::before{{background-size:120% auto}}}}
+#  .mission{{position:fixed;bottom:12vh;left:50%;transform:translateX(-50%);white-space:nowrap;padding:14px 32px;border-radius:8px;background:#22c55e;color:white;font-weight:700;text-decoration:none}}
+# </style>
+
 HOME = """<style>
  main>h1,main>h1+p,main>p.msg,main>small{{display:none}}
+ main{{width:100%}}
  body::before{{content:"";position:fixed;inset:0;z-index:-1;background:#0a1b1e url(/fight.jpg) right center/cover no-repeat}}
- @media (max-aspect-ratio:4/3){{body::before{{background-size:120% auto}}}}
- .mission{{position:fixed;bottom:12vh;left:50%;transform:translateX(-50%);white-space:nowrap;padding:14px 32px;border-radius:8px;background:#22c55e;color:white;font-weight:700;text-decoration:none}}
+ @media (max-aspect-ratio:4/3){{body::before{{background-position:right bottom;background-size:120% auto}}}}
+ .boxes{{width:min(320px,86vw);margin-left:7vw}}
+ .box{{background:rgba(30,41,59,.85);border-radius:12px;padding:16px 20px;margin-bottom:14px}}
+ .box h3{{margin:0 0 6px;color:white}}
+ .box p{{margin:0;color:#cbd5e1}}
 </style>
+<div class="boxes">
+<div class="box"><h3>Price alerts</h3><p>Get a phone notification when price enters your range.</p></div>
+<div class="box"><h3>World clock</h3><p>See Asia, London and New York sessions in your time.</p></div>
+<div class="box"><h3>Quant Analysis</h3><p>Daily volatility levels and Z-score for your symbol.</p></div>
+</div>"""
 
 
 ALERT = """<form method="post"><input type="hidden" name="action" value="save">
