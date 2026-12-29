@@ -338,16 +338,16 @@ HOME = """<style>
  main{{width:100%}}
  body::before{{content:"";position:fixed;inset:0;z-index:-1;background:#0a1b1e url(/fight.jpg) right center/cover no-repeat}}
  @media (max-aspect-ratio:4/3){{body::before{{background-position:right bottom;background-size:120% auto}}}}
- .boxes{{position:fixed;left:260px;top:50%;transform:translateY(-50%);width:320px;max-height:85vh;overflow:auto}}
+ .boxes{{position:fixed;left:800px;top:50%;transform:translateY(-50%);width:320px;max-height:85vh;overflow:auto}}
   @media (max-width:799px){{.boxes{{left:65vw;width:86vw}}}}
  .box{{background:rgba(30,41,59,.85);border-radius:12px;padding:16px 20px;margin-bottom:14px}}
  .box h3{{margin:0 0 6px;color:white}}
  .box p{{margin:0;color:#cbd5e1}}
 </style>
 <div class="boxes">
-<div class="box"><h3>Price alerts</h3><p>Get a phone notification when price enters your range.</p></div>
-<div class="box"><h3>World clock</h3><p>See Asia, London and New York sessions in your time.</p></div>
-<div class="box"><h3>Quant Analysis</h3><p>Daily volatility levels and Z-score for your symbol.</p></div>
+<div class="box"><h2>Price alerts</h2></div>
+<div class="box"><h2>Trade clock</h2></div>
+<div class="box"><h2>Quant Analysis</h2></div>
 </div>"""
 
 
