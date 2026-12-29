@@ -472,7 +472,63 @@ def zscore_boxes(symbol, candles):
     return (z_box("1-Day Intraday Z-Score", hourly, 24)
             + z_box("1-Week Z-Score", daily, week)
             + z_box("1-Month Z-Score", daily, 20))
-  
+
+def vpin_bias(opens, closes, volumes, window=10, lookback=20):
+    """VPIN (0 to 1) and signed bias (-1 to +1) for the latest bar."""
+    diffs = [c - o for o, c in zip(opens, closes)]
+    alpha = 2.0 / (window + 1.0)
+    imbalance = net = total = None
+    for i, diff in enumerate(diffs):
+        end = max(i + 1, lookback)  # the first bars reuse the first full window
+        part = diffs[end - lookback:end]
+        mean = sum(part) / lookback
+        sigma = math.sqrt(sum((x - mean) ** 2 for x in part) / (lookback - 1)) or 1e-8
+        buy = 0.5 * (1 + math.erf(diff / sigma / math.sqrt(2)))  # normal CDF
+        flow = volumes[i] * (2 * buy - 1)  # buy volume minus sell volume
+        if total is None:
+            imbalance, net, total = abs(flow), flow, volumes[i]
+        else:
+            imbalance += alpha * (abs(flow) - imbalance)
+            net += alpha * (flow - net)
+            total += alpha * (volumes[i] - total)
+    vpin = min(max(imbalance / (total or 1e-8), 0), 1)
+    bias = vpin * ((net > 0) - (net < 0))
+    return vpin, bias
+
+
+def vpin_box(symbol):
+    title = "<section><h2>VPIN Intraday Bias (1-minute)</h2>"
+    try:
+        url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol)
+               + "?range=5d&interval=1m")
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.load(r)["chart"]["result"][0]
+        quote = data["indicators"]["quote"][0]
+        # Keep finished minutes that have a price and some volume.
+        bars = [(t, o, c, v) for t, o, c, v in zip(data["timestamp"], quote["open"],
+                                                   quote["close"], quote["volume"])
+                if None not in (o, c, v) and v > 0 and t + 60 <= time.time()]
+        if len(bars) < 20:
+            return title + "<p>Not enough volume data for this symbol.</p></section>"
+        stamps, opens, closes, volumes = zip(*bars)
+        vpin, bias = vpin_bias(opens, closes, volumes)
+        offset = data["meta"]["gmtoffset"]
+        updated = time.strftime("%d %b %H:%M", time.gmtime(stamps[-1] + offset))
+    except Exception:
+        return title + "<p>Could not get intraday data.</p></section>"
+    if bias >= 0.35:
+        regime = "BULLISH_TREND (Long Only)"
+    elif bias <= -0.35:
+        regime = "BEARISH_TREND (Short Only)"
+    else:
+        regime = "BALANCED_CHOP (Mean Reversion)"
+    rows = (("Last close", f"{closes[-1]:.2f}"), ("Last volume", f"{volumes[-1]:,.0f}"),
+            ("VPIN", f"{vpin:.3f}"), ("Bias score", f"{bias:+.3f}"), ("Regime", regime),
+            ("Data up to (exchange time)", updated))
+    cells = "".join(f"<tr><td>{name}</td><td><b>{value}</b></td></tr>" for name, value in rows)
+    return title + f"<table>{cells}</table><small>Experimental estimate, not a trade signal.</small></section>"
+
 def quant_page(path, default_symbol):
     query = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
     symbol = query.get("symbol", [default_symbol])[0].strip().upper()
@@ -495,6 +551,7 @@ def quant_page(path, default_symbol):
                         f"stayed inside them {closed:.0f}% of the time, and the whole day's range "
                         f"{whole:.0f}% of the time.</p></section>")
             result += zscore_boxes(symbol, candles)
+            result += vpin_box(symbol)
     except ValueError as e:
         result = f"<section><p>{html.escape(str(e))}</p></section>"
     except Exception:
